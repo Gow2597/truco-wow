@@ -52,3 +52,6 @@ Los dos jugadores tienen que estar en el mismo reino y la misma facción (se com
 
 ## Texturas
 Las cartas son dibujos propios. Se generan con `tools/generar.js` (`npm install` y `node generar.js` dentro de `tools`). La carpeta `tools` no hace falta para jugar.
+
+## Licencia
+[MIT](LICENSE): podés usarlo, modificarlo y compartirlo, manteniendo el aviso de autoría.
