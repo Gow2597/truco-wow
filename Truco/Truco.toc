@@ -1,0 +1,13 @@
+## Interface: 30300
+## Title: Truco
+## Notes: Jugá al Truco argentino contra otro jugador que tenga el addon. /truco
+## Author: Javi
+## Version: 1.2
+## SavedVariables: TrucoDB
+
+Core.lua
+Cards.lua
+Game.lua
+Bot.lua
+Comm.lua
+UI.lua

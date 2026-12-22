@@ -1,0 +1,7 @@
+{
+  "name": "truco-texturas",
+  "private": true,
+  "description": "Genera las texturas .tga del addon Truco",
+  "scripts": { "build": "node generar.js" },
+  "dependencies": { "@resvg/resvg-js": "^2.6.2" }
+}
