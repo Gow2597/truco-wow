@@ -3,7 +3,7 @@
 Jugá al **Truco argentino** (1 vs 1, a 30 puntos, sin Flor) contra otro jugador que tenga el addon.
 
 ## Descarga
-**[⬇ Descargar Truco.zip](https://github.com/Javi2597/truco-wow/releases/latest/download/Truco.zip)** (última versión)
+**[⬇ Descargar Truco.zip](https://github.com/Gow2597/truco-wow/releases/latest/download/Truco.zip)** (última versión)
 
 Usá ese enlace y no el botón verde "Code": ese baja todo el código fuente, no el addon listo para instalar.
 
