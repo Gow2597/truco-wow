@@ -1,4 +1,4 @@
--- Motor de reglas del Truco argentino (1 vs 1, a 30 puntos, sin Flor).
+-- Motor de reglas del Truco argentino (1 vs 1, a 30 o 15 puntos, sin Flor).
 -- Lógica pura: no usa la API de WoW. Solo lo ejecuta el anfitrión.
 --
 -- Códigos de acción:
@@ -10,6 +10,7 @@ local T = Truco
 local Cards = T.Cards
 
 T.WIN_POINTS = 30
+T.RANKED_POINTS = 15 -- las clasificatorias son más cortas
 T.HALF_POINTS = 15
 T.TRUCO_NAMES = { [2] = "Truco", [3] = "Retruco", [4] = "Vale Cuatro" }
 T.ENV_NAMES = { ENV = "Envido", REAL = "Real Envido", FALTA = "Falta Envido" }
@@ -52,10 +53,12 @@ local function roundWinner(r, mano)
 end
 Game.RoundWinner = roundWinner
 
-function Game.New(name1, name2, logFn)
+-- target: puntos para ganar la partida (30 si no se indica).
+function Game.New(name1, name2, logFn, target)
     local g = setmetatable({}, Game)
     g.names = { name1, name2 }
     g.score = { 0, 0 }
+    g.target = target or T.WIN_POINTS
     g.log = logFn or function() end
     g.mano = math.random(2)
     g.round = 0
@@ -89,8 +92,8 @@ end
 
 function Game:AddPoints(p, n)
     if self.phase == "gameOver" or n <= 0 then return end
-    self.score[p] = math.min(T.WIN_POINTS, self.score[p] + n)
-    if self.score[p] >= T.WIN_POINTS then
+    self.score[p] = math.min(self.target, self.score[p] + n)
+    if self.score[p] >= self.target then
         self.phase = "gameOver"
         self.winner = p
         self:Log("¡%s gana la partida %d a %d!", self.names[p], self.score[p], self.score[other(p)])
@@ -246,7 +249,7 @@ function Game:DoEnvido(p, kind)
 end
 
 function Game:FaltaValue()
-    return T.WIN_POINTS - math.max(self.score[1], self.score[2])
+    return self.target - math.max(self.score[1], self.score[2])
 end
 
 -- Valor "querido" de los primeros n cantos de la cadena de envido.
@@ -361,6 +364,7 @@ function Game:View(p)
         nextTruco = "",
         winner = "",
         round = self.round,
+        target = self.target,
     }
     for i = 1, 3 do
         v.hand[i] = self.used[p][i] and "" or self.hands[p][i]
@@ -412,7 +416,7 @@ function Game.SerializeView(v)
         v.myScore, v.oppScore, v.mano and 1 or 0, v.phase, v.active and 1 or 0,
         table.concat(hand, "."), table.concat(v.myPlayed, "."), table.concat(v.oppPlayed, "."),
         v.oppLeft, v.results, v.trucoLevel, v.pending, v.pendingMine and 1 or 0,
-        v.allowed, v.nextTruco, v.winner, v.round,
+        v.allowed, v.nextTruco, v.winner, v.round, v.target,
     }, ";")
 end
 
@@ -441,5 +445,6 @@ function Game.DeserializeView(s)
         nextTruco = f[15],
         winner = f[16],
         round = tonumber(f[17]) or 0,
+        target = tonumber(f[18]) or T.WIN_POINTS, -- la versión 1.2 no lo envía
     }
 end

@@ -1,4 +1,4 @@
--- Ventana de juego: marcador, cartas, mesa, botones de cantos y registro.
+-- Ventana de juego: valor de las cartas, marcador, cartas, mesa, botones de cantos y registro.
 local T = Truco
 local Cards = T.Cards
 local UI = {}
@@ -84,6 +84,7 @@ local function createMatches(parent, x, y)
     line:SetWidth(2)
     line:SetHeight(24)
     line:SetPoint("TOPLEFT", parent, "TOPLEFT", x + 3 * 27 + 4, y)
+    row.line = line
     return row
 end
 
@@ -109,13 +110,74 @@ local function text(parent, template, x, y, anchor)
     return fs
 end
 
+---------------------------------------------------------------------------
+-- Panel izquierdo: las cartas de la más fuerte a la más débil
+---------------------------------------------------------------------------
+local VALUES_WIDTH = 200
+
+-- Cartas agrupadas por valor: { rank, id (una de ellas), name }.
+local function cardTiers()
+    local byRank, tiers = {}, {}
+    for _, id in ipairs(Cards.NewDeck()) do
+        local r = Cards.Rank(id)
+        byRank[r] = byRank[r] or {}
+        table.insert(byRank[r], id)
+    end
+    for r, ids in pairs(byRank) do
+        local n = Cards.Parse(ids[1])
+        local name
+        if #ids == #Cards.SUITS then
+            name = "Los " .. n
+        else
+            local suits = {}
+            for i, id in ipairs(ids) do
+                local _, s = Cards.Parse(id)
+                suits[i] = Cards.SUIT_NAMES[s]
+            end
+            name = n .. " de " .. table.concat(suits, " y ")
+        end
+        tiers[#tiers + 1] = { rank = r, id = ids[1], name = name }
+    end
+    table.sort(tiers, function(a, b) return a.rank > b.rank end)
+    return tiers
+end
+
+local function createValues(f)
+    local p = CreateFrame("Frame", nil, f)
+    p:SetWidth(VALUES_WIDTH)
+    p:SetHeight(f:GetHeight())
+    p:SetPoint("TOPRIGHT", f, "TOPLEFT", 8, 0)
+    p:SetBackdrop(f:GetBackdrop())
+    -- Arrastrar el panel mueve toda la ventana.
+    p:EnableMouse(true)
+    p:RegisterForDrag("LeftButton")
+    p:SetScript("OnDragStart", function() f:GetScript("OnDragStart")(f) end)
+    p:SetScript("OnDragStop", function() f:GetScript("OnDragStop")(f) end)
+
+    text(p, "GameFontNormal", 20, -18):SetText("Valor de las cartas")
+    text(p, "GameFontDisableSmall", 20, -34):SetText("Gana la de valor más alto")
+    for i, tier in ipairs(cardTiers()) do
+        local y = -50 - (i - 1) * 27
+        text(p, "GameFontNormal", 20, y - 6):SetText(tier.rank)
+        local art = p:CreateTexture(nil, "ARTWORK")
+        art:SetTexture(TEX .. tier.id)
+        art:SetWidth(17)
+        art:SetHeight(25)
+        art:SetPoint("TOPLEFT", p, "TOPLEFT", 44, y)
+        text(p, "GameFontHighlightSmall", 68, y - 7):SetText(tier.name)
+    end
+    local envido = text(p, "GameFontHighlightSmall", 20, -432)
+    envido:SetWidth(VALUES_WIDTH - 40)
+    envido:SetText("|cffffcc00Envido:|r cada carta vale su número; 10, 11 y 12 valen 0. Dos del mismo palo se suman, más 20.")
+end
+
 function UI:Build()
     if self.frame then return end
     local f = CreateFrame("Frame", "TrucoFrame", UIParent)
     self.frame = f
     f:SetWidth(640)
     f:SetHeight(506)
-    f:SetPoint("CENTER")
+    f:SetPoint("CENTER", VALUES_WIDTH / 2, 0)
     f:SetFrameStrata("HIGH")
     f:SetBackdrop({
         bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
@@ -126,6 +188,7 @@ function UI:Build()
     f:SetMovable(true)
     f:EnableMouse(true)
     f:SetClampedToScreen(true)
+    f:SetClampRectInsets(8 - VALUES_WIDTH, 0, 0, 0) -- cuenta también el panel izquierdo
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", function(frame)
@@ -135,6 +198,7 @@ function UI:Build()
     end)
     tinsert(UISpecialFrames, "TrucoFrame")
     f:Hide()
+    createValues(f)
 
     local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", -6, -6)
@@ -216,9 +280,22 @@ function UI:Build()
     self.botButton = CreateFrame("Button", "TrucoBotButton", f, "UIPanelButtonTemplate")
     self.botButton:SetWidth(150)
     self.botButton:SetHeight(24)
-    self.botButton:SetPoint("TOPLEFT", f, "TOPLEFT", 260, -440)
+    self.botButton:SetPoint("TOPLEFT", f, "TOPLEFT", 260, -424)
     self.botButton:SetText("Contra la máquina")
     self.botButton:SetScript("OnClick", function() T.Comm.StartBot() end)
+
+    self.rankedButton = CreateFrame("Button", "TrucoRankedButton", f, "UIPanelButtonTemplate")
+    self.rankedButton:SetWidth(150)
+    self.rankedButton:SetHeight(24)
+    self.rankedButton:SetPoint("TOPLEFT", f, "TOPLEFT", 260, -452)
+    self.rankedButton:SetText("Clasificatoria")
+    self.rankedButton:SetScript("OnClick", function() T.InviteTarget(nil, true) end)
+    self.rankedButton:SetScript("OnEnter", function(b)
+        GameTooltip:SetOwner(b, "ANCHOR_TOP")
+        GameTooltip:SetText("Invita al jugador que tengas seleccionado\na una partida a " .. T.RANKED_POINTS .. " puntos.")
+        GameTooltip:Show()
+    end)
+    self.rankedButton:SetScript("OnLeave", hideTooltip)
 
     self.adviceButton = CreateFrame("Button", "TrucoAdviceButton", f, "UIPanelButtonTemplate")
     self.adviceButton:SetWidth(150)
@@ -280,6 +357,7 @@ function UI:ClearTable()
         self.names[i]:SetText("")
         self.points[i]:SetText("")
         setMatches(self.matches[i], 0)
+        self.matches[i].line:Hide()
     end
     for i = 1, 3 do
         setCard(self.oppCards[i], nil, "empty")
@@ -308,17 +386,17 @@ function UI:AddLog(msg)
     self.log:AddMessage(msg)
 end
 
--- withAdvice: contra la máquina se pueden pedir consejos.
-function UI:StartSession(oppName, withAdvice)
+function UI:StartSession(oppName, ranked)
     self:Build()
     self.log:Clear()
     self:ClearTable()
     self:Lock()
     self.botButton:Hide()
-    if withAdvice then self.adviceButton:Show() else self.adviceButton:Hide() end
+    self.rankedButton:Hide()
+    self.adviceButton:Show()
     self.status:SetText("Repartiendo...")
     self.sub:SetText("")
-    self.title:SetText("Truco contra " .. oppName)
+    self.title:SetText((ranked and "Clasificatoria contra " or "Truco contra ") .. oppName)
     self.frame:Show()
 end
 
@@ -329,9 +407,8 @@ end
 
 -- Sugiere una jugada y la resalta. No juega por el usuario.
 function UI:ShowAdvice()
-    local s = T.Comm.session
-    if not s or not s.bot then
-        T.Print("Los consejos solo funcionan en una partida contra la máquina (/truco bot).")
+    if not T.Comm.session then
+        T.Print("Los consejos funcionan durante una partida. Para practicar: /truco bot.")
         return
     end
     if not self.view or (self.allowed or "") == "" then
@@ -368,6 +445,7 @@ function UI:EndSession()
     self:Lock()
     self.adviceButton:Hide()
     self.botButton:Show()
+    self.rankedButton:Show()
     -- Si terminó por puntos, queda a la vista el resultado.
     if not self.view or self.view.phase ~= "gameOver" then
         self.status:SetText("Partida terminada")
@@ -387,8 +465,10 @@ local function playSounds(old, v)
     end
 end
 
-local function fmtScore(n)
-    if n >= T.WIN_POINTS then return "30" end
+-- Las malas y las buenas solo existen en las partidas a 30.
+local function fmtScore(n, target)
+    if target ~= T.WIN_POINTS then return n .. " de " .. target end
+    if n >= target then return tostring(n) end
     if n < T.HALF_POINTS then return n .. " malas" end
     return (n - T.HALF_POINTS) .. " buenas"
 end
@@ -412,7 +492,8 @@ function UI:Render(v)
     self.names[2]:SetText("|cffff8080" .. (v.oppName or "Rival") .. "|r")
     for i, n in ipairs({ v.myScore, v.oppScore }) do
         setMatches(self.matches[i], n)
-        self.points[i]:SetText(fmtScore(n))
+        self.points[i]:SetText(fmtScore(n, v.target))
+        if v.target > T.HALF_POINTS then self.matches[i].line:Show() else self.matches[i].line:Hide() end
     end
 
     for i = 1, 3 do
@@ -449,7 +530,7 @@ function UI:Render(v)
     local status, sub
     if v.phase == "gameOver" then
         status = (v.winner == "me") and "|cff00ff00¡GANASTE!|r" or "|cffff4040Perdiste|r"
-        sub = "Para otra: /truco invitar <Nombre>"
+        sub = "Para otra: /truco " .. (v.ranked and "clasificatoria" or "invitar") .. " <Nombre>"
     elseif v.phase == "roundEnd" then
         status = "Fin de la mano"
         sub = "Repartiendo..."

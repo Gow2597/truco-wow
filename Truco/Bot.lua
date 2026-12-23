@@ -180,7 +180,7 @@ for level, name in pairs(T.TRUCO_NAMES) do LEVEL[name] = level end
 -- Envido mínimo para querer lo que está cantado.
 local function envidoNeed(v)
     if string.find(v.pending, "Falta", 1, true) then
-        local stake = T.WIN_POINTS - math.max(v.myScore, v.oppScore)
+        local stake = v.target - math.max(v.myScore, v.oppScore)
         return (stake <= 3 and 26) or (stake <= 8 and 28) or 30
     elseif string.find(v.pending, "Real", 1, true) then
         return 28
@@ -212,13 +212,13 @@ local function answerEnvido(v, can, env)
     if can("R") and pts >= 30 and chance(0.6) then return "R" end
     if can("E") and pts >= 29 and chance(0.5) then return "E" end
     -- Si no querer ya le da la partida al rival, no hay nada que perder.
-    if v.oppScore + envidoRefusal(v) >= T.WIN_POINTS or pts >= envidoNeed(v) then return "Q" end
+    if v.oppScore + envidoRefusal(v) >= v.target or pts >= envidoNeed(v) then return "Q" end
     return "N"
 end
 
 local function openEnvido(v, can, env)
     if not can("E") then return nil end
-    if v.oppScore >= T.WIN_POINTS - 4 and env >= 28 then return "F" end
+    if v.oppScore >= v.target - 4 and env >= 28 then return "F" end
     if env >= 30 and chance(0.4) then return "R" end
     if env >= 27 and chance(0.8) then return "E" end
     if env >= 25 and chance(0.3) then return "E" end
@@ -228,7 +228,7 @@ end
 
 local function answerTruco(v, can, s)
     local level = LEVEL[v.pending] or 2
-    if v.oppScore + level - 1 >= T.WIN_POINTS then
+    if v.oppScore + level - 1 >= v.target then
         return can("T") and "T" or "Q"
     end
     local p = answerChance(s, level)
@@ -239,7 +239,7 @@ local function answerTruco(v, can, s)
 end
 
 local function openTruco(v, can, s)
-    if not can("T") or v.myScore + v.trucoLevel >= T.WIN_POINTS then return nil end
+    if not can("T") or v.myScore + v.trucoLevel >= v.target then return nil end
     local p = winChance(s)
     if p > callLimit(v.trucoLevel) and chance(0.55) then return "T" end
     if p < 0.3 and v.trucoLevel == 1 and chance(0.07) then return "T" end
@@ -302,8 +302,8 @@ local function adviseEnvidoAnswer(v, can, env, detail)
         return "E", "subí con otro Envido (suma 2 puntos). Tenés " .. detail .. ", muy alto: el máximo es 33."
     elseif pts >= envidoNeed(v) then
         return "Q", "decí Quiero. Tenés " .. detail .. ", suficiente para aceptar."
-    elseif v.oppScore + lost >= T.WIN_POINTS then
-        return "Q", "decí Quiero. Tu envido es " .. detail .. ", pero si no querés el rival llega a 30 y gana la partida."
+    elseif v.oppScore + lost >= v.target then
+        return "Q", "decí Quiero. Tu envido es " .. detail .. ", pero si no querés el rival llega a " .. v.target .. " y gana la partida."
     end
     return "N", "decí No quiero. Tu envido es " .. detail .. ", bajo para aceptar: así perdés solo " .. points(lost) .. "."
 end
@@ -311,7 +311,7 @@ end
 local function adviseEnvidoOpen(v, can, env, detail)
     if not can("E") then return nil end
     local first = v.pending ~= "" and " Se puede cantar antes de contestar el Truco: el envido está primero." or ""
-    if v.oppScore >= T.WIN_POINTS - 4 and env >= 28 then
+    if v.oppScore >= v.target - 4 and env >= 28 then
         return "F", "cantá Falta Envido. Tenés " .. detail .. " y el rival está cerca de ganar: es momento de arriesgar." .. first
     elseif env >= 30 then
         return "R", "cantá Real Envido (3 puntos). Tenés " .. detail .. " y el máximo es 33." .. first
@@ -329,14 +329,14 @@ local function adviseTrucoAnswer(v, can, s)
         return "T", "subí a " .. v.nextTruco .. " (" .. points(level + 1) .. "). " .. odds .. "."
     elseif p > acceptLimit(level) then
         return "Q", "decí Quiero. " .. odds .. ", y alcanza para aceptar: la mano pasa a valer " .. points(level) .. "."
-    elseif v.oppScore + level - 1 >= T.WIN_POINTS then
-        return "Q", "decí Quiero. " .. odds .. ", pero si no querés el rival llega a 30 y gana la partida."
+    elseif v.oppScore + level - 1 >= v.target then
+        return "Q", "decí Quiero. " .. odds .. ", pero si no querés el rival llega a " .. v.target .. " y gana la partida."
     end
     return "N", "decí No quiero. " .. odds .. ": así perdés solo " .. points(level - 1) .. " en lugar de " .. level .. "."
 end
 
 local function adviseTrucoOpen(v, can, s)
-    if not can("T") or v.myScore + v.trucoLevel >= T.WIN_POINTS then return nil end
+    if not can("T") or v.myScore + v.trucoLevel >= v.target then return nil end
     local p = winChance(s)
     if p <= callLimit(v.trucoLevel) then return nil end
     return "T", string.format("cantá %s. Tu chance de ganar la mano es %s: si el rival quiere, vale %s; si no quiere, te llevás %s.",

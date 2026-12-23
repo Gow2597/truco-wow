@@ -2,7 +2,8 @@
 -- El que invita es el anfitrión: baraja, valida y resuelve todo.
 -- El invitado solo envía acciones y recibe el estado visible.
 --
--- Mensajes:  INV:<version>  ACC  REJ  BUSY  BYE  PING  PONG
+-- Mensajes:  INV:<version>[:R]  ACC[:R]  REJ  BUSY  BYE[:T]  PING  PONG
+--            (R = clasificatoria; T = se te dio por desconectado)
 --            ACT:<codigo>:<arg>   (invitado -> anfitrión)
 --            ST:<vista>           (anfitrión -> invitado)
 --            LOG:<texto>          (anfitrión -> invitado)
@@ -23,6 +24,8 @@ local BOT_NAME = "La Máquina"
 Comm.session = nil       -- { role = "host"|"guest", opp, game, lastSeen, ... }
 Comm.inviting = nil      -- { name, timer }
 Comm.pendingInvite = nil -- nombre de quien nos invitó
+Comm.pendingRanked = false -- si esa invitación es a una clasificatoria
+Comm.timedOut = nil      -- último rival de clasificatoria dado por desconectado
 
 local function norm(name)
     name = string.match(name or "", "^([^%-]+)") or ""
@@ -51,7 +54,7 @@ function Comm.CancelInviting()
     return true
 end
 
-function Comm.Invite(name)
+function Comm.Invite(name, ranked)
     if Comm.session then
         T.Print("Ya estás en una partida. Usá /truco abandonar para salir.")
         return
@@ -63,6 +66,7 @@ function Comm.Invite(name)
     Comm.CancelInviting()
     Comm.inviting = {
         name = name,
+        ranked = ranked or false,
         timer = T.After(INVITE_TIMEOUT, function()
             if Comm.inviting then
                 T.Print(Comm.inviting.name .. " no respondió (¿tiene el addon instalado?).")
@@ -70,8 +74,8 @@ function Comm.Invite(name)
             end
         end),
     }
-    Comm.Send(name, "INV:" .. T.VERSION)
-    T.Print("Invitación enviada a " .. name .. ". Esperando respuesta...")
+    Comm.Send(name, "INV:" .. T.VERSION .. (ranked and ":R" or ""))
+    T.Print("Invitación " .. (ranked and "a una clasificatoria " or "") .. "enviada a " .. name .. ". Esperando respuesta...")
 end
 
 function Comm.AcceptInvite(name)
@@ -83,9 +87,10 @@ function Comm.AcceptInvite(name)
         return
     end
     Comm.CancelInviting()
-    Comm.Send(name, "ACC")
-    Comm.session = { role = "guest", opp = name, lastSeen = GetTime() }
-    T.UI:StartSession(name)
+    local ranked = Comm.pendingRanked
+    Comm.Send(name, ranked and "ACC:R" or "ACC")
+    Comm.session = { role = "guest", opp = name, ranked = ranked, lastSeen = GetTime() }
+    T.UI:StartSession(name, ranked)
     T.UI:AddLog("Partida aceptada. Esperando el reparto...")
     Comm.StartHeartbeat()
 end
@@ -96,15 +101,16 @@ function Comm.DeclineInvite(name)
     Comm.Send(name, "REJ")
 end
 
-function Comm.StartHost(name)
-    local s = { role = "host", opp = name, lastSeen = GetTime() }
+function Comm.StartHost(name, ranked)
+    local s = { role = "host", opp = name, ranked = ranked, lastSeen = GetTime() }
     s.game = T.Game.New(me(), name, function(text)
         T.UI:AddLog(text)
         Comm.Send(name, "LOG:" .. text)
-    end)
+    end, ranked and T.RANKED_POINTS or T.WIN_POINTS)
     Comm.session = s
     T.Print(name .. " aceptó. ¡A jugar!")
-    T.UI:StartSession(name)
+    T.UI:StartSession(name, ranked)
+    Comm.OpenRanked(s)
     s.game:NewRound()
     Comm.Broadcast()
     Comm.StartHeartbeat()
@@ -119,9 +125,30 @@ function Comm.StartBot()
     local s = { role = "host", bot = true, opp = BOT_NAME }
     s.game = T.Game.New(me(), BOT_NAME, function(text) T.UI:AddLog(text) end)
     Comm.session = s
-    T.UI:StartSession(BOT_NAME, true)
+    T.UI:StartSession(BOT_NAME)
     s.game:NewRound()
     Comm.Broadcast()
+end
+
+---------------------------------------------------------------------------
+-- Clasificatoria: cada partida empezada se anota una sola vez
+---------------------------------------------------------------------------
+-- La marca queda guardada: si se sale del juego, Core.lua anota la derrota.
+function Comm.OpenRanked(s)
+    if not s.ranked or s.started then return end
+    s.started = true
+    Comm.timedOut = nil
+    TrucoDB.rankedOpen = s.opp
+end
+
+-- Devuelve true si la partida se anotó ahora.
+function Comm.RecordRanked(s, won)
+    if not s.started or s.recorded then return false end
+    s.recorded = true
+    TrucoDB.rankedOpen = nil
+    local key = won and "rankedWins" or "rankedLosses"
+    TrucoDB[key] = TrucoDB[key] + 1
+    return true
 end
 
 ---------------------------------------------------------------------------
@@ -132,7 +159,7 @@ function Comm.Broadcast()
     if not s or s.role ~= "host" then return end
     local g = s.game
     local v = g:View(1)
-    v.myName, v.oppName = me(), s.opp
+    v.myName, v.oppName, v.ranked = me(), s.opp, s.ranked
     if not s.bot then Comm.Send(s.opp, "ST:" .. T.Game.SerializeView(g:View(2))) end
     T.UI:Render(v)
     if g.phase == "roundEnd" and not s.nextTimer then
@@ -182,13 +209,17 @@ function Comm.CheckGameOver(v)
     local s = Comm.session
     if not s or v.phase ~= "gameOver" or s.over then return end
     s.over = true
-    local won, lost = "wins", "losses"
-    if s.bot then won, lost = "botWins", "botLosses" end
-    if v.winner == "me" then
-        TrucoDB[won] = TrucoDB[won] + 1
+    local win = v.winner == "me"
+    if s.ranked then
+        Comm.RecordRanked(s, win)
+    else
+        local key = win and "wins" or "losses"
+        if s.bot then key = win and "botWins" or "botLosses" end
+        TrucoDB[key] = TrucoDB[key] + 1
+    end
+    if win then
         T.Print("|cff00ff00¡Ganaste la partida contra " .. s.opp .. "!|r")
     else
-        TrucoDB[lost] = TrucoDB[lost] + 1
         T.Print("|cffff4444Perdiste la partida contra " .. s.opp .. ".|r")
     end
     Comm.EndSession(false)
@@ -208,6 +239,9 @@ end
 function Comm.Leave()
     if Comm.session then
         T.Print("Abandonaste la partida.")
+        if Comm.RecordRanked(Comm.session, false) then
+            T.Print("La clasificatoria cuenta como perdida.")
+        end
         Comm.EndSession(true)
     elseif Comm.CancelInviting() then
         T.Print("Invitación cancelada.")
@@ -220,14 +254,24 @@ function Comm.StartHeartbeat()
     local s = Comm.session
     local function beat()
         if Comm.session ~= s then return end
-        if GetTime() - s.lastSeen > CONNECTION_TIMEOUT then
+        local now = GetTime()
+        -- Si el que se congeló fue nuestro cliente (pantalla de carga), el
+        -- silencio no es culpa del rival: se vuelve a esperar.
+        if now - s.lastBeat > PING_INTERVAL * 2 then s.lastSeen = now end
+        s.lastBeat = now
+        if now - s.lastSeen > CONNECTION_TIMEOUT then
             T.Print("Se perdió la conexión con " .. s.opp .. ". Partida terminada.")
+            if Comm.RecordRanked(s, true) then
+                Comm.timedOut = norm(s.opp)
+                T.Print("|cff00ff00La clasificatoria cuenta como ganada.|r")
+            end
             Comm.EndSession(false)
             return
         end
         Comm.Send(s.opp, "PING")
         s.pingTimer = T.After(PING_INTERVAL, beat)
     end
+    s.lastBeat = GetTime()
     s.pingTimer = T.After(PING_INTERVAL, beat)
 end
 
@@ -240,18 +284,28 @@ local function onMessage(prefix, msg, channel, sender)
     if not cmd then return end
 
     if cmd == "INV" then
-        -- La misma persona invita de nuevo: el cartel ya está en pantalla.
-        if Comm.pendingInvite and norm(Comm.pendingInvite) == norm(sender) then return end
+        local version, mode = string.match(rest, "^([^:]*):?(.*)$")
+        local ranked = mode == "R"
+        if Comm.pendingInvite and norm(Comm.pendingInvite) == norm(sender) then
+            -- La misma persona invita de nuevo: el cartel ya está en pantalla,
+            -- salvo que haya cambiado el tipo de partida.
+            if ranked == Comm.pendingRanked then return end
+            Comm.pendingInvite = nil
+            StaticPopup_Hide("TRUCO_INVITE")
+        end
         if Comm.session or Comm.pendingInvite then
             Comm.Send(sender, "BUSY")
             T.Print(sender .. " te invitó a jugar, pero estás ocupado.")
             return
         end
-        if rest ~= T.VERSION then
-            T.Print(sender .. " usa otra versión del addon (" .. rest .. "). Puede haber problemas.")
+        if version ~= T.VERSION then
+            T.Print(sender .. " usa otra versión del addon (" .. version .. "). Puede haber problemas.")
         end
         Comm.pendingInvite = sender
-        if not StaticPopup_Show("TRUCO_INVITE", sender, nil, sender) then
+        Comm.pendingRanked = ranked
+        local what = ranked and "una |cffffcc00clasificatoria|r de Truco, a " .. T.RANKED_POINTS .. " puntos"
+            or "al Truco, a " .. T.WIN_POINTS .. " puntos"
+        if not StaticPopup_Show("TRUCO_INVITE", sender, what, sender) then
             Comm.pendingInvite = nil
             Comm.Send(sender, "BUSY")
         end
@@ -274,7 +328,13 @@ local function onMessage(prefix, msg, channel, sender)
         Comm.inviting = nil
         if cmd == "ACC" then
             if Comm.session then Comm.Send(sender, "BYE") return end
-            Comm.StartHost(sender)
+            if (rest == "R") ~= inv.ranked then
+                -- Las versiones anteriores a la 1.3 no conocen la clasificatoria.
+                Comm.Send(sender, "BYE")
+                T.Print(sender .. " tiene una versión del addon sin clasificatoria. Tiene que actualizarlo.")
+                return
+            end
+            Comm.StartHost(sender, inv.ranked)
         elseif cmd == "REJ" then
             T.Print(sender .. " rechazó la invitación.")
         else
@@ -287,21 +347,32 @@ local function onMessage(prefix, msg, channel, sender)
     if not s or s.bot or norm(sender) ~= norm(s.opp) then
         -- Cree que sigue en partida con nosotros (p. ej. hicimos /reload).
         -- Nunca se responde a un BYE, para no entrar en un bucle.
-        if cmd == "PING" or cmd == "ACT" or cmd == "ST" then Comm.Send(sender, "BYE") end
+        if cmd == "PING" or cmd == "ACT" or cmd == "ST" then
+            Comm.Send(sender, Comm.timedOut == norm(sender) and "BYE:T" or "BYE")
+        end
         return
     end
     s.lastSeen = GetTime()
 
     if cmd == "BYE" then
-        T.Print(s.opp .. " abandonó la partida.")
-        T.UI:AddLog(s.opp .. " abandonó la partida.")
+        if rest == "T" then
+            T.Print("Se cortó tu conexión y " .. s.opp .. " ya no está en la partida.")
+            if Comm.RecordRanked(s, false) then T.Print("La clasificatoria cuenta como perdida.") end
+        else
+            T.Print(s.opp .. " abandonó la partida.")
+            T.UI:AddLog(s.opp .. " abandonó la partida.")
+            if Comm.RecordRanked(s, true) then
+                T.Print("|cff00ff00La clasificatoria cuenta como ganada.|r")
+            end
+        end
         Comm.EndSession(false)
     elseif cmd == "PING" then
         Comm.Send(s.opp, "PONG")
     elseif cmd == "ST" and s.role == "guest" then
         local v = T.Game.DeserializeView(rest)
         if not v then return end
-        v.myName, v.oppName = me(), s.opp
+        v.myName, v.oppName, v.ranked = me(), s.opp, s.ranked
+        Comm.OpenRanked(s)
         T.UI:Render(v)
         Comm.CheckGameOver(v)
     elseif cmd == "LOG" and s.role == "guest" then
@@ -319,7 +390,7 @@ frame:SetScript("OnEvent", function(self, event, prefix, msg, channel, sender)
 end)
 
 StaticPopupDialogs["TRUCO_INVITE"] = {
-    text = "%s te invita a jugar al Truco. ¿Aceptás?",
+    text = "%s te invita a jugar %s. ¿Aceptás?",
     button1 = "Aceptar",
     button2 = "Rechazar",
     OnAccept = function(self, data) Comm.AcceptInvite(data) end,
