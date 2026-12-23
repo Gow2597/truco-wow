@@ -1,13 +1,18 @@
 ## Interface: 30300
-## Title: Truco
-## Notes: Jugá al Truco argentino contra otro jugador que tenga el addon. /truco
+## Title: Truco y Póker
+## Notes: Jugá al Truco argentino y al póker contra otro jugador que tenga el addon. /truco y /poker
 ## Author: Javi
-## Version: 1.3
+## Version: 1.4
 ## SavedVariables: TrucoDB
 
 Core.lua
 Cards.lua
 Game.lua
 Bot.lua
+PokerCards.lua
+PokerGame.lua
+PokerBot.lua
 Comm.lua
+Widgets.lua
 UI.lua
+PokerUI.lua

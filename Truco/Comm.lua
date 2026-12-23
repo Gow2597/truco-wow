@@ -2,8 +2,9 @@
 -- El que invita es el anfitrión: baraja, valida y resuelve todo.
 -- El invitado solo envía acciones y recibe el estado visible.
 --
--- Mensajes:  INV:<version>[:R]  ACC[:R]  REJ  BUSY  BYE[:T]  PING  PONG
---            (R = clasificatoria; T = se te dio por desconectado)
+-- Mensajes:  INV:<version>[:<modo>]  ACC[:<modo>]  REJ  BUSY  BYE[:T]  PING  PONG
+--            (modo: nada = Truco, R = Truco clasificatorio, P = póker,
+--             PR = póker clasificatorio; BYE:T = se te dio por desconectado)
 --            ACT:<codigo>:<arg>   (invitado -> anfitrión)
 --            ST:<vista>           (anfitrión -> invitado)
 --            LOG:<texto>          (anfitrión -> invitado)
@@ -21,10 +22,55 @@ local CONNECTION_TIMEOUT = 75
 local NEXT_ROUND_DELAY = 3
 local BOT_NAME = "La Máquina"
 
-Comm.session = nil       -- { role = "host"|"guest", opp, game, lastSeen, ... }
+-- Lo que cambia de un juego a otro. engine, bot y ui son nombres de módulos de T.
+local GAMES = {
+    truco = {
+        engine = "Game", bot = "Bot", ui = "UI", mode = "",
+        new = function(n1, n2, log, ranked)
+            return T.Game.New(n1, n2, log, ranked and T.RANKED_POINTS or T.WIN_POINTS)
+        end,
+        describe = function(ranked)
+            return ranked and "una |cffffcc00clasificatoria|r de Truco, a " .. T.RANKED_POINTS .. " puntos"
+                or "al Truco, a " .. T.WIN_POINTS .. " puntos"
+        end,
+        missing = "sin clasificatoria",
+    },
+    poker = {
+        engine = "PokerGame", bot = "PokerBot", ui = "PokerUI", mode = "P",
+        new = function(n1, n2, log, ranked) return T.PokerGame.New(n1, n2, log, ranked) end,
+        describe = function(ranked)
+            return (ranked and "una |cffffcc00clasificatoria|r de" or "al") .. " póker (Texas Hold'em)"
+        end,
+        missing = "sin póker",
+    },
+}
+
+local function modeOf(kind, ranked)
+    return GAMES[kind].mode .. (ranked and "R" or "")
+end
+
+local function engineOf(s) return T[GAMES[s.kind].engine] end
+local function uiOf(s) return T[GAMES[s.kind].ui] end
+
+-- Ventana del juego (el de la partida en curso si no se indica).
+function Comm.UI(kind)
+    return uiOf(kind and { kind = kind } or Comm.session or { kind = "truco" })
+end
+
+-- Muestra la mesa de la partida nueva y oculta la del otro juego.
+local function openTable(s)
+    for _, g in pairs(GAMES) do
+        local f = T[g.ui].frame
+        if f and T[g.ui] ~= uiOf(s) then f:Hide() end
+    end
+    uiOf(s):StartSession(s.opp, s.ranked)
+end
+
+Comm.session = nil       -- { kind, role = "host"|"guest", opp, game, lastSeen, ... }
 Comm.inviting = nil      -- { name, timer }
 Comm.pendingInvite = nil -- nombre de quien nos invitó
-Comm.pendingRanked = false -- si esa invitación es a una clasificatoria
+Comm.pendingKind = "truco" -- a qué juego
+Comm.pendingRanked = false -- y si es a una clasificatoria
 Comm.timedOut = nil      -- último rival de clasificatoria dado por desconectado
 
 local function norm(name)
@@ -54,7 +100,8 @@ function Comm.CancelInviting()
     return true
 end
 
-function Comm.Invite(name, ranked)
+function Comm.Invite(name, ranked, kind)
+    kind = kind or "truco"
     if Comm.session then
         T.Print("Ya estás en una partida. Usá /truco abandonar para salir.")
         return
@@ -66,6 +113,7 @@ function Comm.Invite(name, ranked)
     Comm.CancelInviting()
     Comm.inviting = {
         name = name,
+        kind = kind,
         ranked = ranked or false,
         timer = T.After(INVITE_TIMEOUT, function()
             if Comm.inviting then
@@ -74,8 +122,9 @@ function Comm.Invite(name, ranked)
             end
         end),
     }
-    Comm.Send(name, "INV:" .. T.VERSION .. (ranked and ":R" or ""))
-    T.Print("Invitación " .. (ranked and "a una clasificatoria " or "") .. "enviada a " .. name .. ". Esperando respuesta...")
+    local mode = modeOf(kind, ranked)
+    Comm.Send(name, "INV:" .. T.VERSION .. (mode ~= "" and ":" .. mode or ""))
+    T.Print("Invitación " .. (ranked and "a una clasificatoria " or "") .. (kind == "poker" and "de póker " or "") .. "enviada a " .. name .. ". Esperando respuesta...")
 end
 
 function Comm.AcceptInvite(name)
@@ -87,11 +136,15 @@ function Comm.AcceptInvite(name)
         return
     end
     Comm.CancelInviting()
-    local ranked = Comm.pendingRanked
-    Comm.Send(name, ranked and "ACC:R" or "ACC")
-    Comm.session = { role = "guest", opp = name, ranked = ranked, lastSeen = GetTime() }
-    T.UI:StartSession(name, ranked)
-    T.UI:AddLog("Partida aceptada. Esperando el reparto...")
+    local mode = modeOf(Comm.pendingKind, Comm.pendingRanked)
+    Comm.Send(name, mode ~= "" and "ACC:" .. mode or "ACC")
+    local s = {
+        kind = Comm.pendingKind, role = "guest", opp = name,
+        ranked = Comm.pendingRanked, lastSeen = GetTime(),
+    }
+    Comm.session = s
+    openTable(s)
+    uiOf(s):AddLog("Partida aceptada. Esperando el reparto...")
     Comm.StartHeartbeat()
 end
 
@@ -101,31 +154,31 @@ function Comm.DeclineInvite(name)
     Comm.Send(name, "REJ")
 end
 
-function Comm.StartHost(name, ranked)
-    local s = { role = "host", opp = name, ranked = ranked, lastSeen = GetTime() }
-    s.game = T.Game.New(me(), name, function(text)
-        T.UI:AddLog(text)
+function Comm.StartHost(name, ranked, kind)
+    local s = { kind = kind, role = "host", opp = name, ranked = ranked, lastSeen = GetTime() }
+    s.game = GAMES[kind].new(me(), name, function(text)
+        uiOf(s):AddLog(text)
         Comm.Send(name, "LOG:" .. text)
-    end, ranked and T.RANKED_POINTS or T.WIN_POINTS)
+    end, ranked)
     Comm.session = s
     T.Print(name .. " aceptó. ¡A jugar!")
-    T.UI:StartSession(name, ranked)
+    openTable(s)
     Comm.OpenRanked(s)
     s.game:NewRound()
     Comm.Broadcast()
     Comm.StartHeartbeat()
 end
 
-function Comm.StartBot()
+function Comm.StartBot(kind)
     if Comm.session then
         T.Print("Ya estás en una partida. Usá /truco abandonar para salir.")
         return
     end
     Comm.CancelInviting()
-    local s = { role = "host", bot = true, opp = BOT_NAME }
-    s.game = T.Game.New(me(), BOT_NAME, function(text) T.UI:AddLog(text) end)
+    local s = { kind = kind or "truco", role = "host", bot = true, opp = BOT_NAME }
+    s.game = GAMES[s.kind].new(me(), BOT_NAME, function(text) uiOf(s):AddLog(text) end)
     Comm.session = s
-    T.UI:StartSession(BOT_NAME)
+    openTable(s)
     s.game:NewRound()
     Comm.Broadcast()
 end
@@ -139,15 +192,15 @@ function Comm.OpenRanked(s)
     s.started = true
     Comm.timedOut = nil
     TrucoDB.rankedOpen = s.opp
+    TrucoDB.rankedOpenKind = s.kind
 end
 
 -- Devuelve true si la partida se anotó ahora.
 function Comm.RecordRanked(s, won)
     if not s.started or s.recorded then return false end
     s.recorded = true
-    TrucoDB.rankedOpen = nil
-    local key = won and "rankedWins" or "rankedLosses"
-    TrucoDB[key] = TrucoDB[key] + 1
+    TrucoDB.rankedOpen, TrucoDB.rankedOpenKind = nil, nil
+    T.AddStat(s.kind, "ranked", won)
     return true
 end
 
@@ -160,10 +213,10 @@ function Comm.Broadcast()
     local g = s.game
     local v = g:View(1)
     v.myName, v.oppName, v.ranked = me(), s.opp, s.ranked
-    if not s.bot then Comm.Send(s.opp, "ST:" .. T.Game.SerializeView(g:View(2))) end
-    T.UI:Render(v)
+    if not s.bot then Comm.Send(s.opp, "ST:" .. engineOf(s).SerializeView(g:View(2))) end
+    uiOf(s):Render(v)
     if g.phase == "roundEnd" and not s.nextTimer then
-        s.nextTimer = T.After(NEXT_ROUND_DELAY, function()
+        s.nextTimer = T.After(g.roundDelay or NEXT_ROUND_DELAY, function()
             s.nextTimer = nil
             if Comm.session == s then
                 g:NewRound()
@@ -174,7 +227,7 @@ function Comm.Broadcast()
     if s.bot and g:ActivePlayer() == 2 and not s.botTimer then
         s.botTimer = T.After(1 + math.random(), function()
             s.botTimer = nil
-            if Comm.session == s then Comm.HostAct(2, T.Bot.Decide(g:View(2))) end
+            if Comm.session == s then Comm.HostAct(2, T[GAMES[s.kind].bot].Decide(g:View(2))) end
         end)
     end
     Comm.CheckGameOver(v)
@@ -189,7 +242,7 @@ function Comm.HostAct(p, code, arg)
         T.Print(err)
     elseif not s.bot then
         -- El invitado bloqueó sus botones al actuar: se le reenvía el estado.
-        Comm.Send(s.opp, "ST:" .. T.Game.SerializeView(s.game:View(2)))
+        Comm.Send(s.opp, "ST:" .. engineOf(s).SerializeView(s.game:View(2)))
     end
 end
 
@@ -201,7 +254,7 @@ function Comm.DoAction(code, arg)
         Comm.HostAct(1, code, arg)
     else
         Comm.Send(s.opp, "ACT:" .. code .. ":" .. tostring(arg or ""))
-        T.UI:Lock()
+        uiOf(s):Lock()
     end
 end
 
@@ -213,9 +266,7 @@ function Comm.CheckGameOver(v)
     if s.ranked then
         Comm.RecordRanked(s, win)
     else
-        local key = win and "wins" or "losses"
-        if s.bot then key = win and "botWins" or "botLosses" end
-        TrucoDB[key] = TrucoDB[key] + 1
+        T.AddStat(s.kind, s.bot and "bot" or "", win)
     end
     if win then
         T.Print("|cff00ff00¡Ganaste la partida contra " .. s.opp .. "!|r")
@@ -233,7 +284,7 @@ function Comm.EndSession(sendBye)
     T.Cancel(s.pingTimer)
     T.Cancel(s.botTimer)
     Comm.session = nil
-    T.UI:EndSession()
+    uiOf(s):EndSession()
 end
 
 function Comm.Leave()
@@ -285,11 +336,12 @@ local function onMessage(prefix, msg, channel, sender)
 
     if cmd == "INV" then
         local version, mode = string.match(rest, "^([^:]*):?(.*)$")
-        local ranked = mode == "R"
+        local kind = string.sub(mode, 1, 1) == "P" and "poker" or "truco"
+        local ranked = mode == modeOf(kind, true)
         if Comm.pendingInvite and norm(Comm.pendingInvite) == norm(sender) then
             -- La misma persona invita de nuevo: el cartel ya está en pantalla,
             -- salvo que haya cambiado el tipo de partida.
-            if ranked == Comm.pendingRanked then return end
+            if ranked == Comm.pendingRanked and kind == Comm.pendingKind then return end
             Comm.pendingInvite = nil
             StaticPopup_Hide("TRUCO_INVITE")
         end
@@ -302,10 +354,8 @@ local function onMessage(prefix, msg, channel, sender)
             T.Print(sender .. " usa otra versión del addon (" .. version .. "). Puede haber problemas.")
         end
         Comm.pendingInvite = sender
-        Comm.pendingRanked = ranked
-        local what = ranked and "una |cffffcc00clasificatoria|r de Truco, a " .. T.RANKED_POINTS .. " puntos"
-            or "al Truco, a " .. T.WIN_POINTS .. " puntos"
-        if not StaticPopup_Show("TRUCO_INVITE", sender, what, sender) then
+        Comm.pendingKind, Comm.pendingRanked = kind, ranked
+        if not StaticPopup_Show("TRUCO_INVITE", sender, GAMES[kind].describe(ranked), sender) then
             Comm.pendingInvite = nil
             Comm.Send(sender, "BUSY")
         end
@@ -328,13 +378,13 @@ local function onMessage(prefix, msg, channel, sender)
         Comm.inviting = nil
         if cmd == "ACC" then
             if Comm.session then Comm.Send(sender, "BYE") return end
-            if (rest == "R") ~= inv.ranked then
-                -- Las versiones anteriores a la 1.3 no conocen la clasificatoria.
+            if rest ~= modeOf(inv.kind, inv.ranked) then
+                -- Antes de la 1.3 no había clasificatoria; antes de la 1.4, póker.
                 Comm.Send(sender, "BYE")
-                T.Print(sender .. " tiene una versión del addon sin clasificatoria. Tiene que actualizarlo.")
+                T.Print(sender .. " tiene una versión del addon " .. GAMES[inv.kind].missing .. ". Tiene que actualizarlo.")
                 return
             end
-            Comm.StartHost(sender, inv.ranked)
+            Comm.StartHost(sender, inv.ranked, inv.kind)
         elseif cmd == "REJ" then
             T.Print(sender .. " rechazó la invitación.")
         else
@@ -360,7 +410,7 @@ local function onMessage(prefix, msg, channel, sender)
             if Comm.RecordRanked(s, false) then T.Print("La clasificatoria cuenta como perdida.") end
         else
             T.Print(s.opp .. " abandonó la partida.")
-            T.UI:AddLog(s.opp .. " abandonó la partida.")
+            uiOf(s):AddLog(s.opp .. " abandonó la partida.")
             if Comm.RecordRanked(s, true) then
                 T.Print("|cff00ff00La clasificatoria cuenta como ganada.|r")
             end
@@ -369,14 +419,14 @@ local function onMessage(prefix, msg, channel, sender)
     elseif cmd == "PING" then
         Comm.Send(s.opp, "PONG")
     elseif cmd == "ST" and s.role == "guest" then
-        local v = T.Game.DeserializeView(rest)
+        local v = engineOf(s).DeserializeView(rest)
         if not v then return end
         v.myName, v.oppName, v.ranked = me(), s.opp, s.ranked
         Comm.OpenRanked(s)
-        T.UI:Render(v)
+        uiOf(s):Render(v)
         Comm.CheckGameOver(v)
     elseif cmd == "LOG" and s.role == "guest" then
-        T.UI:AddLog(rest)
+        uiOf(s):AddLog(rest)
     elseif cmd == "ACT" and s.role == "host" then
         local code, arg = string.match(rest, "^(%u):?(.*)$")
         if code then Comm.HostAct(2, code, arg) end

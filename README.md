@@ -1,6 +1,6 @@
-# Truco — addon para WoW 3.3.5a
+# Truco y póker — addon para WoW 3.3.5a
 
-Jugá al **Truco argentino** (1 vs 1, sin Flor), en partidas amistosas a 30 puntos o clasificatorias a 15, contra otro jugador que tenga el addon.
+Jugá al **Truco argentino** (1 vs 1, sin Flor), en partidas amistosas a 30 puntos o clasificatorias a 15, contra otro jugador que tenga el addon. Desde la versión 1.4 también trae [póker](#póker) (Texas Hold'em, 1 vs 1).
 
 ## Descarga
 **[⬇ Descargar Truco.zip](https://github.com/Gow2597/truco-wow/releases/latest/download/Truco.zip)** (última versión)
@@ -45,7 +45,29 @@ Los dos jugadores tienen que estar en el mismo reino y la misma facción (se com
 - El que abandona, hace `/reload` o se desconecta pierde, y el otro gana.
 - Cada uno guarda su registro en su PC: no hay un servidor que lo controle. Si el juego se cierra de golpe, esa derrota puede no anotarse.
 
-## Reglas implementadas
+## Póker
+Texas Hold'em, 1 contra 1 y con fichas de mentira: no se apuesta oro ni nada del juego. Se abre con `/poker` o con el botón "Ir al póker". Los dos jugadores necesitan la versión 1.4 o posterior.
+
+### Si no sabés jugar
+Escribí `/poker bot` y, cuando te toque, apretá **"¿Qué hago?"**: te resalta una jugada, te prepara el monto y te explica por qué. A la izquierda están todas las jugadas, de la más fuerte a la más débil, con la tuya resaltada.
+
+- **Objetivo:** quedarte con todas las fichas. Cada uno empieza con 1000.
+- **La mano:** recibís 2 cartas que solo ves vos. En la mesa se van mostrando 5 para los dos: primero tres (*flop*), después una (*turn*) y otra (*river*). Tu jugada son las 5 mejores entre las 7.
+- **Apuestas:** hay una ronda antes de las cartas de la mesa y otra después de cada paso. Podés *pasar* si nadie apostó, *igualar*, *subir* o *no ir* (perdés lo que ya pusiste). Se puede mentir: si el otro no va, ganás sin mostrar.
+- **Ciegas:** son dos apuestas obligatorias al empezar cada mano, 10 y 20. Se van duplicando para que la partida termine.
+- **Con todo:** apostás todas tus fichas. Si el otro tiene más, solo se juega lo que podés cubrir.
+
+### Comandos
+Los mismos que en el Truco, con `/poker`: `/poker Nombre`, `/poker clasificatoria Nombre`, `/poker bot`, `/poker consejo`, `/poker abandonar`, `/poker stats`, `/poker ayuda`. Si otro addon ya usa `/poker`, sirve `/truco poker bot`, etc.
+
+### Reglas
+- El que reparte cambia en cada mano, pone la ciega chica y habla primero antes del flop; después habla último.
+- Las ciegas se duplican cada 10 manos; en clasificatoria, cada 5.
+- La suba mínima es igual a la última suba (o a la ciega grande). No hay máximo.
+- Si empatan, se divide el pozo; si sobra una ficha, es para el que no repartió.
+- La clasificatoria funciona igual que la del Truco, con su propio registro de ganadas y perdidas.
+
+## Reglas del Truco
 - Baraja española de 40 cartas, jerarquía clásica (1 de espadas, 1 de bastos, 7 de espadas, 7 de oro, 3, 2, 1 falsos, 12, 11, 10, 7 falsos, 6, 5, 4).
 - Envido solo en primera; "el envido está primero" (se puede responder un Truco con Envido).
 - Envido no querido: lo acumulado antes del último canto (mínimo 1). Falta Envido: lo que le falta al que va ganando para llegar al final de la partida (30 o 15).
@@ -60,6 +82,9 @@ Los dos jugadores tienen que estar en el mismo reino y la misma facción (se com
 4. Con otro jugador: invitar y cancelar (se le cierra el cartel), invitar y rechazar, jugar una partida y abandonar otra.
 5. Pedir un consejo contra otro jugador, desde las dos cuentas.
 6. Una clasificatoria completa y otra en la que uno haga `/reload`: al otro se le termina en unos 15 segundos. Revisar `/truco stats` en los dos.
+
+7. `/poker bot`: que se vean las cartas, que la barra y los atajos cambien el monto, y que los botones apuesten lo que dicen.
+8. Una partida de póker con otro jugador y una clasificatoria, abandonando una de las dos.
 
 ## Texturas
 Las cartas son dibujos propios. Se generan con `tools/generar.js` (`npm install` y `node generar.js` dentro de `tools`). La carpeta `tools` no hace falta para jugar.

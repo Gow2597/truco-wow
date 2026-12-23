@@ -1,11 +1,12 @@
 -- Ventana de juego: valor de las cartas, marcador, cartas, mesa, botones de cantos y registro.
 local T = Truco
 local Cards = T.Cards
+local W = T.Widgets
 local UI = {}
 T.UI = UI
 
-local WHITE = "Interface\\Buttons\\WHITE8X8"
-local TEX = "Interface\\AddOns\\Truco\\Textures\\"
+local WHITE, TEX = W.WHITE, W.TEX
+local createCard, setCard, text = W.Card, W.SetCard, W.Text
 
 local BUTTONS = {
     { code = "T", label = "Truco" },
@@ -16,54 +17,6 @@ local BUTTONS = {
     { code = "N", label = "No quiero" },
     { code = "M", label = "Irse al mazo" },
 }
-
----------------------------------------------------------------------------
--- Cartas
----------------------------------------------------------------------------
-local function createCard(parent, w, h)
-    local b = CreateFrame("Button", nil, parent)
-    b:SetWidth(w)
-    b:SetHeight(h)
-    -- Resplandor detrás de la carta cuando se puede jugar.
-    b.glow = b:CreateTexture(nil, "BACKGROUND")
-    b.glow:SetTexture(TEX .. "Brillo")
-    b.glow:SetBlendMode("ADD")
-    b.glow:SetPoint("TOPLEFT", -7, 8)
-    b.glow:SetPoint("BOTTOMRIGHT", 7, -8)
-    b.glow:Hide()
-    b.slot = b:CreateTexture(nil, "BORDER")
-    b.slot:SetTexture(WHITE)
-    b.slot:SetVertexColor(0, 0, 0, 0.3)
-    b.slot:SetAllPoints(b)
-    b.art = b:CreateTexture(nil, "ARTWORK")
-    b.art:SetAllPoints(b)
-    b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-    return b
-end
-
--- mode: "face" | "back" | "empty"
-local function setCard(b, id, mode)
-    b.id = id
-    if mode == "empty" then
-        b.art:Hide()
-        b.slot:Show()
-    else
-        b.art:SetTexture(TEX .. (mode == "back" and "Dorso" or id))
-        b.art:Show()
-        b.slot:Hide()
-    end
-end
-
-local function cardTooltip(b)
-    if not b.id or b.id == "" then return end
-    GameTooltip:SetOwner(b, "ANCHOR_TOP")
-    GameTooltip:SetText(Cards.Name(b.id))
-    GameTooltip:Show()
-end
-
-local function hideTooltip()
-    GameTooltip:Hide()
-end
 
 ---------------------------------------------------------------------------
 -- Fósforos: grupos de 5, tres de malas y tres de buenas
@@ -101,20 +54,8 @@ local function setMatches(row, points)
 end
 
 ---------------------------------------------------------------------------
--- Construcción de la ventana
----------------------------------------------------------------------------
-local function text(parent, template, x, y, anchor)
-    local fs = parent:CreateFontString(nil, "OVERLAY", template)
-    fs:SetPoint(anchor or "TOPLEFT", parent, "TOPLEFT", x, y)
-    fs:SetJustifyH("LEFT")
-    return fs
-end
-
----------------------------------------------------------------------------
 -- Panel izquierdo: las cartas de la más fuerte a la más débil
 ---------------------------------------------------------------------------
-local VALUES_WIDTH = 200
-
 -- Cartas agrupadas por valor: { rank, id (una de ellas), name }.
 local function cardTiers()
     local byRank, tiers = {}, {}
@@ -143,17 +84,7 @@ local function cardTiers()
 end
 
 local function createValues(f)
-    local p = CreateFrame("Frame", nil, f)
-    p:SetWidth(VALUES_WIDTH)
-    p:SetHeight(f:GetHeight())
-    p:SetPoint("TOPRIGHT", f, "TOPLEFT", 8, 0)
-    p:SetBackdrop(f:GetBackdrop())
-    -- Arrastrar el panel mueve toda la ventana.
-    p:EnableMouse(true)
-    p:RegisterForDrag("LeftButton")
-    p:SetScript("OnDragStart", function() f:GetScript("OnDragStart")(f) end)
-    p:SetScript("OnDragStop", function() f:GetScript("OnDragStop")(f) end)
-
+    local p = W.SidePanel(f)
     text(p, "GameFontNormal", 20, -18):SetText("Valor de las cartas")
     text(p, "GameFontDisableSmall", 20, -34):SetText("Gana la de valor más alto")
     for i, tier in ipairs(cardTiers()) do
@@ -167,46 +98,19 @@ local function createValues(f)
         text(p, "GameFontHighlightSmall", 68, y - 7):SetText(tier.name)
     end
     local envido = text(p, "GameFontHighlightSmall", 20, -432)
-    envido:SetWidth(VALUES_WIDTH - 40)
+    envido:SetWidth(W.PANEL_WIDTH - 40)
     envido:SetText("|cffffcc00Envido:|r cada carta vale su número; 10, 11 y 12 valen 0. Dos del mismo palo se suman, más 20.")
 end
 
+---------------------------------------------------------------------------
+-- Construcción de la ventana
+---------------------------------------------------------------------------
 function UI:Build()
     if self.frame then return end
-    local f = CreateFrame("Frame", "TrucoFrame", UIParent)
+    local f = W.Window("TrucoFrame", "pos", "Truco")
     self.frame = f
-    f:SetWidth(640)
-    f:SetHeight(506)
-    f:SetPoint("CENTER", VALUES_WIDTH / 2, 0)
-    f:SetFrameStrata("HIGH")
-    f:SetBackdrop({
-        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-        tile = true, tileSize = 32, edgeSize = 32,
-        insets = { left = 11, right = 12, top = 12, bottom = 11 },
-    })
-    f:SetMovable(true)
-    f:EnableMouse(true)
-    f:SetClampedToScreen(true)
-    f:SetClampRectInsets(8 - VALUES_WIDTH, 0, 0, 0) -- cuenta también el panel izquierdo
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", function(frame)
-        frame:StopMovingOrSizing()
-        local point, _, relPoint, x, y = frame:GetPoint()
-        if TrucoDB then TrucoDB.pos = { point, relPoint, x, y } end
-    end)
-    tinsert(UISpecialFrames, "TrucoFrame")
-    f:Hide()
+    self.title = f.title
     createValues(f)
-
-    local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", -6, -6)
-
-    self.title = text(f, "GameFontNormalLarge", 0, -18, "TOP")
-    self.title:ClearAllPoints()
-    self.title:SetPoint("TOP", f, "TOP", 0, -18)
-    self.title:SetText("Truco")
 
     -- Marcador: nombre, fósforos y número
     self.names, self.matches, self.points = {}, {}, {}
@@ -234,24 +138,17 @@ function UI:Build()
     self.sub:SetWidth(220)
 
     -- Mesa (paño verde)
-    local felt = f:CreateTexture(nil, "BORDER")
-    felt:SetTexture(WHITE)
-    felt:SetVertexColor(0.05, 0.35, 0.15, 0.85)
-    felt:SetPoint("TOPLEFT", f, "TOPLEFT", 18, -192)
-    felt:SetWidth(392)
-    felt:SetHeight(180)
+    W.Felt(f, -192, 180)
     self.oppPlayed, self.myPlayed, self.bazaLabels = {}, {}, {}
     for i = 1, 3 do
         local x = 40 + (i - 1) * 125
         local o = createCard(f, 50, 75)
         o:SetPoint("TOPLEFT", f, "TOPLEFT", x, -200)
-        o:SetScript("OnEnter", cardTooltip)
-        o:SetScript("OnLeave", hideTooltip)
+        W.CardTooltip(o, Cards.Name)
         self.oppPlayed[i] = o
         local m = createCard(f, 50, 75)
         m:SetPoint("TOPLEFT", f, "TOPLEFT", x, -288)
-        m:SetScript("OnEnter", cardTooltip)
-        m:SetScript("OnLeave", hideTooltip)
+        W.CardTooltip(m, Cards.Name)
         self.myPlayed[i] = m
         local lbl = text(f, "GameFontNormalSmall", x + 56, -274)
         self.bazaLabels[i] = lbl
@@ -264,8 +161,7 @@ function UI:Build()
         local c = createCard(f, 66, 99)
         c:SetPoint("TOPLEFT", f, "TOPLEFT", 24 + (i - 1) * 76, -389)
         c:SetScript("OnClick", function() UI:OnCardClick(i) end)
-        c:SetScript("OnEnter", cardTooltip)
-        c:SetScript("OnLeave", hideTooltip)
+        W.CardTooltip(c, Cards.Name)
         self.hand[i] = c
     end
     self.handHint = text(f, "GameFontDisableSmall", 262, -400)
@@ -277,71 +173,31 @@ function UI:Build()
         for i = 1, 3 do self.hand[i].glow:SetAlpha(a) end
     end)
 
-    self.botButton = CreateFrame("Button", "TrucoBotButton", f, "UIPanelButtonTemplate")
-    self.botButton:SetWidth(150)
-    self.botButton:SetHeight(24)
-    self.botButton:SetPoint("TOPLEFT", f, "TOPLEFT", 260, -424)
-    self.botButton:SetText("Contra la máquina")
-    self.botButton:SetScript("OnClick", function() T.Comm.StartBot() end)
-
-    self.rankedButton = CreateFrame("Button", "TrucoRankedButton", f, "UIPanelButtonTemplate")
-    self.rankedButton:SetWidth(150)
-    self.rankedButton:SetHeight(24)
-    self.rankedButton:SetPoint("TOPLEFT", f, "TOPLEFT", 260, -452)
-    self.rankedButton:SetText("Clasificatoria")
-    self.rankedButton:SetScript("OnClick", function() T.InviteTarget(nil, true) end)
+    self.botButton = W.Button(f, "TrucoBotButton", 150, 24, 260, -415, "Contra la máquina",
+        function() T.Comm.StartBot() end)
+    self.rankedButton = W.Button(f, "TrucoRankedButton", 150, 24, 260, -441, "Clasificatoria",
+        function() T.InviteTarget(nil, true) end)
     self.rankedButton:SetScript("OnEnter", function(b)
-        GameTooltip:SetOwner(b, "ANCHOR_TOP")
-        GameTooltip:SetText("Invita al jugador que tengas seleccionado\na una partida a " .. T.RANKED_POINTS .. " puntos.")
-        GameTooltip:Show()
+        W.ShowTooltip(b, "Invita al jugador que tengas seleccionado\na una partida a " .. T.RANKED_POINTS .. " puntos.")
     end)
-    self.rankedButton:SetScript("OnLeave", hideTooltip)
+    self.rankedButton:SetScript("OnLeave", W.HideTooltip)
+    self.pokerButton = W.Button(f, "TrucoPokerButton", 150, 24, 260, -467, "Ir al póker",
+        function() T.ShowTable("poker") end)
 
-    self.adviceButton = CreateFrame("Button", "TrucoAdviceButton", f, "UIPanelButtonTemplate")
-    self.adviceButton:SetWidth(150)
-    self.adviceButton:SetHeight(24)
-    self.adviceButton:SetPoint("TOPLEFT", f, "TOPLEFT", 260, -440)
-    self.adviceButton:SetText("¿Qué hago?")
-    self.adviceButton:SetScript("OnClick", function() UI:ShowAdvice() end)
+    self.adviceButton = W.Button(f, "TrucoAdviceButton", 150, 24, 260, -440, "¿Qué hago?",
+        function() UI:ShowAdvice() end)
     self.adviceButton:Hide()
 
     -- Botones de cantos
     self.buttons = {}
     for i, def in ipairs(BUTTONS) do
-        local b = CreateFrame("Button", "TrucoButton" .. def.code, f, "UIPanelButtonTemplate")
-        b:SetWidth(190)
-        b:SetHeight(22)
-        b:SetPoint("TOPLEFT", f, "TOPLEFT", 425, -40 - (i - 1) * 26)
-        b:SetText(def.label)
-        b:SetScript("OnClick", function() T.Comm.DoAction(def.code) end)
+        local b = W.Button(f, "TrucoButton" .. def.code, 190, 22, 425, -40 - (i - 1) * 26, def.label,
+            function() T.Comm.DoAction(def.code) end)
         self.buttons[def.code] = b
     end
 
     -- Registro
-    local box = CreateFrame("Frame", nil, f)
-    box:SetPoint("TOPLEFT", f, "TOPLEFT", 420, -228)
-    box:SetWidth(200)
-    box:SetHeight(260)
-    box:SetBackdrop({
-        bgFile = WHITE,
-        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-        edgeSize = 12,
-        insets = { left = 3, right = 3, top = 3, bottom = 3 },
-    })
-    box:SetBackdropColor(0, 0, 0, 0.6)
-    box:SetBackdropBorderColor(0.6, 0.6, 0.6, 1)
-    local log = CreateFrame("ScrollingMessageFrame", nil, box)
-    log:SetPoint("TOPLEFT", 8, -8)
-    log:SetPoint("BOTTOMRIGHT", -8, 8)
-    log:SetFontObject(GameFontHighlightSmall)
-    log:SetJustifyH("LEFT")
-    log:SetMaxLines(300)
-    log:SetFading(false)
-    log:EnableMouseWheel(true)
-    log:SetScript("OnMouseWheel", function(frame, delta)
-        if delta > 0 then frame:ScrollUp() else frame:ScrollDown() end
-    end)
-    self.log = log
+    self.log = W.Log(f, -228, 260)
 
     self:RestorePosition()
     self:ClearTable()
@@ -370,10 +226,7 @@ function UI:ClearTable()
 end
 
 function UI:RestorePosition()
-    if not self.frame or not TrucoDB or not TrucoDB.pos then return end
-    local p = TrucoDB.pos
-    self.frame:ClearAllPoints()
-    self.frame:SetPoint(p[1], UIParent, p[2], p[3], p[4])
+    W.RestorePosition(self.frame, "pos")
 end
 
 function UI:Toggle()
@@ -393,6 +246,7 @@ function UI:StartSession(oppName, ranked)
     self:Lock()
     self.botButton:Hide()
     self.rankedButton:Hide()
+    self.pokerButton:Hide()
     self.adviceButton:Show()
     self.status:SetText("Repartiendo...")
     self.sub:SetText("")
@@ -446,6 +300,7 @@ function UI:EndSession()
     self.adviceButton:Hide()
     self.botButton:Show()
     self.rankedButton:Show()
+    self.pokerButton:Show()
     -- Si terminó por puntos, queda a la vista el resultado.
     if not self.view or self.view.phase ~= "gameOver" then
         self.status:SetText("Partida terminada")
